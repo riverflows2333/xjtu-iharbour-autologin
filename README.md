@@ -37,7 +37,7 @@ cross build --target x86_64-unknown-linux-musl  --release
 # mipsel架构构建方式较特殊，需要安装nightly版本的rust toolchain：
 cross +nightly build --release --target mipsel-unknown-linux-musl -Z build-std
 ```
-> 所有依赖均为纯 Rust 实现，无 OpenSSL / C 系统库依赖，开箱即可交叉编译。
+
 
 ## 使用方法
 
