@@ -1,0 +1,216 @@
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+
+mod auth;
+mod crypto;
+mod monitor;
+mod netinfo;
+
+use auth::{AuthConfig, DEFAULT_NASIP, PORTAL_URL};
+
+// ─── CLI 定义 ────────────────────────────────────────────────────────────────
+
+#[derive(Parser)]
+#[command(
+    name = "xjtu-login",
+    version,
+    about = "XJTU iHarbour 校园网自动登录 & 在线监测工具",
+    long_about = None
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// 立即执行一次认证登录
+    Auth {
+        /// 用户名（不含 @xjtu 后缀，如 3123304143）
+        #[arg(short, long)]
+        username: String,
+
+        /// 密码
+        #[arg(short, long)]
+        password: String,
+
+        /// 用户 IP（默认自动从校园网段 10.180~10.184 探测）
+        #[arg(long)]
+        user_ip: Option<String>,
+
+        /// 用户 MAC 地址（默认自动探测，格式 aa:bb:cc:dd:ee:ff）
+        #[arg(long)]
+        mac: Option<String>,
+
+        /// NAS IP
+        #[arg(long, default_value = DEFAULT_NASIP)]
+        nasip: String,
+
+        /// Portal API 地址
+        #[arg(long, default_value = PORTAL_URL)]
+        portal_url: String,
+
+        /// 仅打印 payload（明文 + 密文），不发送请求
+        #[arg(long)]
+        dry_run: bool,
+    },
+
+    /// 持续监测网络，断线时自动重连
+    Monitor {
+        /// 用户名（提供 username+password 时，断线后自动重连）
+        #[arg(short, long)]
+        username: Option<String>,
+
+        /// 密码
+        #[arg(short, long)]
+        password: Option<String>,
+
+        /// 检测间隔（秒）
+        #[arg(long, default_value_t = 30)]
+        interval: u64,
+
+        /// 最多检测次数（不指定则无限循环）
+        #[arg(long)]
+        count: Option<u64>,
+
+        /// 用户 IP（默认自动探测）
+        #[arg(long)]
+        user_ip: Option<String>,
+
+        /// 用户 MAC 地址（默认自动探测）
+        #[arg(long)]
+        mac: Option<String>,
+
+        /// NAS IP
+        #[arg(long, default_value = DEFAULT_NASIP)]
+        nasip: String,
+
+        /// Portal API 地址
+        #[arg(long, default_value = PORTAL_URL)]
+        portal_url: String,
+    },
+
+    /// 解密一段 hex 密文（调试用）
+    Decrypt {
+        /// 待解密的 hex 字符串
+        hex: String,
+    },
+}
+
+// ─── 入口 ────────────────────────────────────────────────────────────────────
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+
+    match cli.command {
+        // ── auth ──────────────────────────────────────────────────────────
+        Commands::Auth {
+            username,
+            password,
+            user_ip,
+            mac,
+            nasip,
+            portal_url,
+            dry_run,
+        } => {
+            let (resolved_ip, resolved_mac) = resolve_netinfo(user_ip, mac)?;
+            println!("  IP  : {}", resolved_ip);
+            println!("  MAC : {}", resolved_mac);
+
+            let cfg = AuthConfig {
+                username,
+                password,
+                user_ip: resolved_ip,
+                mac: resolved_mac,
+                nasip,
+                portal_url,
+            };
+
+            if dry_run {
+                let payload = cfg.build_payload();
+                let enc = crypto::encrypt_value(&payload);
+                println!("\n[Dry-run] 明文 payload:\n{}", payload);
+                println!("\n[Dry-run] 加密后 hex:\n{}", enc);
+            } else {
+                match auth::do_auth(&cfg) {
+                    Ok(resp) => println!("✓ 认证成功\n{}", resp),
+                    Err(e) => {
+                        eprintln!("✗ 认证失败: {}", e);
+                        std::process::exit(1);
+                    }
+                }
+            }
+        }
+
+        // ── monitor ───────────────────────────────────────────────────────
+        Commands::Monitor {
+            username,
+            password,
+            interval,
+            count,
+            user_ip,
+            mac,
+            nasip,
+            portal_url,
+        } => {
+            let auth_cfg = match (username, password) {
+                (Some(u), Some(p)) => {
+                    let (resolved_ip, resolved_mac) = resolve_netinfo(user_ip, mac)?;
+                    println!("  IP  : {}", resolved_ip);
+                    println!("  MAC : {}", resolved_mac);
+                    Some(AuthConfig {
+                        username: u,
+                        password: p,
+                        user_ip: resolved_ip,
+                        mac: resolved_mac,
+                        nasip,
+                        portal_url,
+                    })
+                }
+                _ => {
+                    println!("未提供认证信息，仅监测，不自动重连。");
+                    None
+                }
+            };
+
+            println!(
+                "开始监测，间隔 {}s{}...",
+                interval,
+                count.map_or(String::new(), |n| format!("，共 {} 次", n))
+            );
+            monitor::run_monitor(auth_cfg, interval, count)?;
+        }
+
+        // ── decrypt ───────────────────────────────────────────────────────
+        Commands::Decrypt { hex } => match crypto::decrypt(&hex) {
+            Ok(plain) => println!("{}", plain),
+            Err(e) => {
+                eprintln!("解密失败: {}", e);
+                std::process::exit(1);
+            }
+        },
+    }
+
+    Ok(())
+}
+
+// ─── 辅助 ────────────────────────────────────────────────────────────────────
+
+/// 解析 IP / MAC：优先使用命令行传入值，否则自动探测
+fn resolve_netinfo(user_ip: Option<String>, mac: Option<String>) -> Result<(String, String)> {
+    match (user_ip, mac) {
+        (Some(ip), Some(m)) => Ok((ip, m)),
+        (Some(ip), None) => {
+            let info = netinfo::detect_netinfo(None)?;
+            Ok((ip, info.mac))
+        }
+        (None, Some(m)) => {
+            let info = netinfo::detect_netinfo(None)?;
+            Ok((info.user_ip, m))
+        }
+        (None, None) => {
+            let info = netinfo::detect_netinfo(None)?;
+            Ok((info.user_ip, info.mac))
+        }
+    }
+}
