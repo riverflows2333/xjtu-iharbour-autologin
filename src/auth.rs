@@ -20,6 +20,14 @@ pub struct AuthConfig {
 pub struct AuthResult {
     pub token: String,
     pub message: String,
+    pub status_code: u16,
+}
+
+impl AuthResult {
+    /// 是否因设备数量超限而失败（服务器返回 "already have N sessions"）
+    pub fn is_session_limit(&self) -> bool {
+        self.status_code != 200 && self.message.contains("already have")
+    }
 }
 
 /// 解析解密后的 JSON 响应（兼容 200 和 400 两种情况）
@@ -86,5 +94,5 @@ pub fn do_auth(cfg: &AuthConfig) -> Result<AuthResult> {
         },
     };
 
-    Ok(AuthResult { token, message })
+    Ok(AuthResult { token, message, status_code: parsed.status_code })
 }
