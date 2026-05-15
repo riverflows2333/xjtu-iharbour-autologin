@@ -1,6 +1,17 @@
 use crate::crypto;
 use anyhow::{anyhow, Result};
 use serde::Deserialize;
+use serde_json::json;
+
+/// 将 MAC 地址统一为小写、冒号分隔的格式，用于比较
+fn normalize_mac(mac: &str) -> String {
+    mac.to_lowercase().replace('-', ":")
+}
+
+/// 从 portal URL 推导 session logout URL
+fn session_logout_url(portal_url: &str) -> String {
+    portal_url.replace("/portal/connect", "/session/acctUniqueId")
+}
 
 /// 从 portal URL 推导 session list URL
 pub fn session_list_url(portal_url: &str) -> String {
@@ -136,4 +147,61 @@ fn build_row(cells: &[String], widths: &[usize]) -> String {
         s.push_str(&format!(" {:<width$} │", cell, width = widths[i]));
     }
     s
+}
+
+/// 根据 MAC 地址登出指定设备
+///
+/// 流程：在 sessions 中按 MAC 匹配 → 取 acct_unique_id → 加密 payload → POST 踢下线
+pub fn logout_device(
+    token: &str,
+    portal_url: &str,
+    sessions: &[Session],
+    target_mac: &str,
+) -> Result<String> {
+    let norm_target = normalize_mac(target_mac);
+
+    // 在设备列表中查找匹配的 session
+    let session = sessions
+        .iter()
+        .find(|s| normalize_mac(&s.calling_station_id) == norm_target)
+        .ok_or_else(|| {
+            anyhow!(
+                "未找到 MAC 为 {} 的在线设备，请先用 list 确认",
+                target_mac
+            )
+        })?;
+
+    println!(
+        "  → 正在登出设备: {} (IP: {}, MAC: {})",
+        session.device_type, session.framed_ip_address, target_mac
+    );
+
+    // 构造 payload：MAC 使用 `-` 分隔格式（与服务器一致）
+    let mac_dash = session.calling_station_id.clone();
+    let payload = json!({
+        "acctUniqueId": session.acct_unique_id,
+        "mac": mac_dash
+    });
+    let encrypted = crypto::encrypt_value(&payload);
+
+    let url = session_logout_url(portal_url);
+
+    let body = match ureq::post(&url)
+        .set("Accept", "application/json, text/plain, */*")
+        .set("Authorization", token)
+        .set("Content-Type", "application/json")
+        .set("Referer", "http://10.184.6.32/wenet/auth")
+        .send_string(&encrypted)
+    {
+        Ok(resp) => resp.into_string().unwrap_or_default(),
+        Err(ureq::Error::Status(_code, resp)) => resp.into_string().unwrap_or_default(),
+        Err(e) => return Err(anyhow!("登出请求失败: {}", e)),
+    };
+
+    if body.trim().is_empty() {
+        return Ok("(空响应，设备可能已下线)".to_string());
+    }
+
+    // 尝试解密响应
+    crypto::decrypt(body.trim()).or_else(|_| Ok(body))
 }
