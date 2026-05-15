@@ -5,6 +5,7 @@ xjtu创新港校园网自动登录与在线监测工具，使用 Rust 编写。
 ## 功能
 
 - **`auth`** — 立即发起一次认证登录，自动探测本机 IP 与 MAC
+- **`list`** — 列出当前账号下所有在线设备
 - **`monitor`** — 持续监测网络在线状态，断线后自动重连
 - **`decrypt`** — 解密服务器返回的 hex 密文（调试用）
 
@@ -103,6 +104,33 @@ xjtu-login monitor --count 5 --interval 10
 
 # 在 OpenWrt 上后台运行
 xjtu-login monitor -u 1234567890 -p mypassword --interval 30 &
+```
+
+---
+
+### `list` — 列出在线设备
+
+```bash
+xjtu-login list --username <学号> --password <密码>
+```
+
+**选项：**
+
+| 参数 | 默认值 | 说明 |
+|------|--------|------|
+| `-u, --username` | （必填） | 学号 |
+| `-p, --password` | （必填） | 密码 |
+| `--user-ip` | 自动探测 | 同 `auth` |
+| `--mac` | 自动探测 | 同 `auth` |
+| `--nasip` | `10.6.33.9` | 同 `auth` |
+| `--portal-url` | 内置默认值 | 同 `auth` |
+
+工具会先认证获取 token，再查询在线设备列表，以表格形式展示设备类型、IP、MAC、NAS IP 和上线时间。
+
+**示例：**
+
+```bash
+xjtu-login list -u 1234567890 -p mypassword
 ```
 
 ---

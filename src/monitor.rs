@@ -16,7 +16,7 @@ pub fn check_online() -> bool {
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(5))
         .timeout(Duration::from_secs(8))
-        .redirects(0)   // ← 关键：不跟随重定向
+        .redirects(0) // ← 关键：不跟随重定向
         .build();
 
     // 按顺序尝试，任意一个返回 204 即判定在线
@@ -66,7 +66,7 @@ pub fn run_monitor(
             if let Some(ref cfg) = auth_cfg {
                 println!("[{}] → 尝试重新认证...", now);
                 match do_auth(cfg) {
-                    Ok(resp) => println!("[{}] ✓ 重连成功: {}", now, resp),
+                    Ok(result) => println!("[{}] ✓ 重连成功: {}", now, result.message),
                     Err(e) => println!("[{}] ✗ 重连失败: {}", now, e),
                 }
             } else {

@@ -22,8 +22,12 @@ pub fn encrypt_str(plaintext: &str) -> String {
 }
 
 /// 将 hex 字符串 AES-CBC 解密，返回 UTF-8 字符串
+///
+/// 服务器响应可能带有外层 JSON 引号（如 `"abcdef..."`），会自动去除。
 pub fn decrypt(hex_str: &str) -> anyhow::Result<String> {
-    let bytes = hex::decode(hex_str.trim())?;
+    // 去掉两侧空白和可能存在的 JSON 双引号包裹
+    let cleaned = hex_str.trim().trim_matches('"');
+    let bytes = hex::decode(cleaned)?;
     let dec = Dec::new(KEY_IV.into(), KEY_IV.into());
     let plaintext = dec
         .decrypt_padded_vec_mut::<Pkcs7>(&bytes)

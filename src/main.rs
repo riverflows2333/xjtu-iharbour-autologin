@@ -5,6 +5,7 @@ mod auth;
 mod crypto;
 mod monitor;
 mod netinfo;
+mod session;
 
 use auth::{AuthConfig, DEFAULT_NASIP, PORTAL_URL};
 
@@ -90,6 +91,33 @@ enum Commands {
         portal_url: String,
     },
 
+    /// 列出当前在线设备
+    List {
+        /// 用户名
+        #[arg(short, long)]
+        username: String,
+
+        /// 密码
+        #[arg(short, long)]
+        password: String,
+
+        /// 用户 IP（默认自动探测）
+        #[arg(long)]
+        user_ip: Option<String>,
+
+        /// 用户 MAC 地址（默认自动探测）
+        #[arg(long)]
+        mac: Option<String>,
+
+        /// NAS IP
+        #[arg(long, default_value = DEFAULT_NASIP)]
+        nasip: String,
+
+        /// Portal API 地址
+        #[arg(long, default_value = PORTAL_URL)]
+        portal_url: String,
+    },
+
     /// 解密一段 hex 密文（调试用）
     Decrypt {
         /// 待解密的 hex 字符串
@@ -133,7 +161,7 @@ fn main() -> Result<()> {
                 println!("\n[Dry-run] 加密后 hex:\n{}", enc);
             } else {
                 match auth::do_auth(&cfg) {
-                    Ok(resp) => println!("✓ 认证成功\n{}", resp),
+                    Ok(result) => println!("✓ {}", result.message),
                     Err(e) => {
                         eprintln!("✗ 认证失败: {}", e);
                         std::process::exit(1);
@@ -179,6 +207,45 @@ fn main() -> Result<()> {
                 count.map_or(String::new(), |n| format!("，共 {} 次", n))
             );
             monitor::run_monitor(auth_cfg, interval, count)?;
+        }
+
+        // ── list ──────────────────────────────────────────────────────────
+        Commands::List {
+            username,
+            password,
+            user_ip,
+            mac,
+            nasip,
+            portal_url,
+        } => {
+            let (resolved_ip, resolved_mac) = resolve_netinfo(user_ip, mac)?;
+
+            let cfg = AuthConfig {
+                username,
+                password,
+                user_ip: resolved_ip,
+                mac: resolved_mac,
+                nasip,
+                portal_url: portal_url.clone(),
+            };
+
+            // 先认证获取 token
+            let result = match auth::do_auth(&cfg) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("✗ 认证失败，无法获取 token: {}", e);
+                    std::process::exit(1);
+                }
+            };
+
+            // 用 token 拉取在线设备列表
+            match session::fetch_sessions(&result.token, &portal_url) {
+                Ok(resp) => session::print_sessions_table(&resp),
+                Err(e) => {
+                    eprintln!("✗ 获取设备列表失败: {}", e);
+                    std::process::exit(1);
+                }
+            }
         }
 
         // ── decrypt ───────────────────────────────────────────────────────
