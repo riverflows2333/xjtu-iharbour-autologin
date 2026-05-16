@@ -2,29 +2,36 @@ use crate::auth::{do_auth, AuthConfig};
 use anyhow::Result;
 use std::time::Duration;
 
-/// 检测网络是否在线：向 generate_204 发 GET，返回 204 即在线
+/// 检测网络是否真正在线。
+///
+/// 原理：向标准 generate_204 端点发请求，**禁用重定向跟随**，
+/// 只有收到真实的 `204 No Content` 才判定为在线。
+///
+/// 校园网未认证时，Portal 会将请求劫持并 302 重定向到登录页，
+/// 跟随重定向后得到的是 `200` 登录页——若信任 200 则会误判为在线，
+/// 导致断线后永远不会触发重连。禁用重定向后，302 本身不等于 204，
+/// 可以正确识别为"离线/未认证"状态。
 pub fn check_online() -> bool {
+    // 禁止跟随重定向：Portal 劫持会返回 302，而真正在线只会返回 204
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(5))
         .timeout(Duration::from_secs(8))
+        .redirects(0) // ← 关键：不跟随重定向
         .build();
 
-    // 使用 Google 204 检测，如果被墙可换成百度
+    // 按顺序尝试，任意一个返回 204 即判定在线
     let targets = [
         "http://connect.rom.miui.com/generate_204",
         "http://connectivitycheck.platform.hicloud.com/generate_204",
-        "http://www.baidu.com",
+        "http://wifi.vivo.com.cn/generate_204",
     ];
 
     for url in &targets {
+        // ureq 在禁用重定向时，3xx 会作为 Err(Transport) 或直接返回 3xx Response，
+        // 取决于版本；这里统一只信任明确的 204
         match agent.get(url).call() {
-            Ok(resp) => {
-                let status = resp.status();
-                if status == 204 || status == 200 {
-                    return true;
-                }
-            }
-            Err(_) => continue,
+            Ok(resp) if resp.status() == 204 => return true,
+            _ => continue,
         }
     }
     false
@@ -59,7 +66,7 @@ pub fn run_monitor(
             if let Some(ref cfg) = auth_cfg {
                 println!("[{}] → 尝试重新认证...", now);
                 match do_auth(cfg) {
-                    Ok(resp) => println!("[{}] ✓ 重连成功: {}", now, resp),
+                    Ok(result) => println!("[{}] ✓ 重连成功: {}", now, result.message),
                     Err(e) => println!("[{}] ✗ 重连失败: {}", now, e),
                 }
             } else {

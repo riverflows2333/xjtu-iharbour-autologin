@@ -5,6 +5,7 @@ mod auth;
 mod crypto;
 mod monitor;
 mod netinfo;
+mod session;
 
 use auth::{AuthConfig, DEFAULT_DEVICE_TYPE, DEFAULT_NASIP, PORTAL_URL};
 
@@ -94,6 +95,64 @@ enum Commands {
         portal_url: String,
     },
 
+    /// 列出当前在线设备
+    List {
+        /// 用户名
+        #[arg(short, long)]
+        username: String,
+
+        /// 密码
+        #[arg(short, long)]
+        password: String,
+
+        /// 用户 IP（默认自动探测）
+        #[arg(long)]
+        user_ip: Option<String>,
+
+        /// 用户 MAC 地址（默认自动探测）
+        #[arg(long)]
+        mac: Option<String>,
+
+        /// NAS IP
+        #[arg(long, default_value = DEFAULT_NASIP)]
+        nasip: String,
+
+        /// Portal API 地址
+        #[arg(long, default_value = PORTAL_URL)]
+        portal_url: String,
+    },
+
+    /// 登出指定 MAC 地址的设备
+    Logout {
+        /// 用户名
+        #[arg(short, long)]
+        username: String,
+
+        /// 密码
+        #[arg(short, long)]
+        password: String,
+
+        /// 要踢下线的设备 MAC 地址（支持 : 或 - 分隔）
+        #[arg(short = 'm', long)]
+        target_mac: String,
+
+        /// 用户 IP（默认自动探测）
+        #[arg(long)]
+        user_ip: Option<String>,
+
+        /// 用户 MAC 地址（默认自动探测）
+        #[arg(long)]
+        mac: Option<String>,
+
+        /// NAS IP
+        #[arg(long, default_value = DEFAULT_NASIP)]
+        nasip: String,
+
+        /// Portal API 地址
+        #[arg(long, default_value = PORTAL_URL)]
+        portal_url: String,
+    },
+
     /// 解密一段 hex 密文（调试用）
     Decrypt {
         /// 待解密的 hex 字符串
@@ -138,12 +197,22 @@ fn main() -> Result<()> {
                 println!("\n[Dry-run] 明文 payload:\n{}", payload);
                 println!("\n[Dry-run] 加密后 hex:\n{}", enc);
             } else {
-                match auth::do_auth(&cfg) {
-                    Ok(resp) => println!("✓ 认证成功\n{}", resp),
+                let result = match auth::do_auth(&cfg) {
+                    Ok(r) => r,
                     Err(e) => {
                         eprintln!("✗ 认证失败: {}", e);
                         std::process::exit(1);
                     }
+                };
+
+                if result.is_session_limit() {
+                    // 设备数量超限，进入交互式踢设备流程
+                    eprintln!("✗ {}", result.message);
+                    handle_session_limit(&result.token, &cfg)?;
+                } else if result.status_code == 200 {
+                    println!("✓ 认证成功");
+                } else {
+                    println!("✓ {}", result.message);
                 }
             }
         }
@@ -188,6 +257,99 @@ fn main() -> Result<()> {
             monitor::run_monitor(auth_cfg, interval, count)?;
         }
 
+        // ── list ──────────────────────────────────────────────────────────
+        Commands::List {
+            username,
+            password,
+            user_ip,
+            mac,
+            nasip,
+            portal_url,
+        } => {
+            let (resolved_ip, resolved_mac) = resolve_netinfo(user_ip, mac)?;
+
+            let cfg = AuthConfig {
+                username,
+                password,
+                user_ip: resolved_ip,
+                mac: resolved_mac,
+                nasip,
+                portal_url: portal_url.clone(),
+            };
+
+            // 先认证获取 token
+            let result = match auth::do_auth(&cfg) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("✗ 认证失败，无法获取 token: {}", e);
+                    std::process::exit(1);
+                }
+            };
+
+            // 用 token 拉取在线设备列表
+            match session::fetch_sessions(&result.token, &portal_url) {
+                Ok(resp) => session::print_sessions_table(&resp),
+                Err(e) => {
+                    eprintln!("✗ 获取设备列表失败: {}", e);
+                    std::process::exit(1);
+                }
+            }
+        }
+
+        // ── logout ─────────────────────────────────────────────────────────
+        Commands::Logout {
+            username,
+            password,
+            target_mac,
+            user_ip,
+            mac,
+            nasip,
+            portal_url,
+        } => {
+            let (resolved_ip, resolved_mac) = resolve_netinfo(user_ip, mac)?;
+
+            let cfg = AuthConfig {
+                username,
+                password,
+                user_ip: resolved_ip,
+                mac: resolved_mac,
+                nasip,
+                portal_url: portal_url.clone(),
+            };
+
+            // 认证获取 token
+            let auth_result = match auth::do_auth(&cfg) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("✗ 认证失败，无法获取 token: {}", e);
+                    std::process::exit(1);
+                }
+            };
+
+            // 获取在线设备列表
+            let session_resp = match session::fetch_sessions(&auth_result.token, &portal_url) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("✗ 获取设备列表失败: {}", e);
+                    std::process::exit(1);
+                }
+            };
+
+            // 按 MAC 查找并踢下线
+            match session::logout_device(
+                &auth_result.token,
+                &portal_url,
+                &session_resp.sessions,
+                &target_mac,
+            ) {
+                Ok(resp) => println!("✓ 设备已下线\n{}", resp),
+                Err(e) => {
+                    eprintln!("✗ 登出失败: {}", e);
+                    std::process::exit(1);
+                }
+            }
+        }
+
         // ── decrypt ───────────────────────────────────────────────────────
         Commands::Decrypt { hex } => match crypto::decrypt(&hex) {
             Ok(plain) => println!("{}", plain),
@@ -220,4 +382,64 @@ fn resolve_netinfo(user_ip: Option<String>, mac: Option<String>) -> Result<(Stri
             Ok((info.user_ip, info.mac))
         }
     }
+}
+
+/// 设备超限时的交互式处理：列出在线设备 → 用户选择 → 踢下线 → 重新认证
+fn handle_session_limit(token: &str, cfg: &AuthConfig) -> Result<()> {
+    // 1. 获取在线设备列表
+    let session_resp = session::fetch_sessions(token, &cfg.portal_url)?;
+    session::print_sessions_table(&session_resp);
+
+    let sessions = &session_resp.sessions;
+    if sessions.is_empty() {
+        anyhow::bail!("设备列表为空，但服务器报告超限，请稍后重试");
+    }
+
+    // 2. 提示用户选择要下线的设备
+    println!();
+    print!("  请输入要下线的设备序号 (1-{}): ", sessions.len());
+    // flush stdout 确保提示符显示在输入之前
+    use std::io::Write;
+    std::io::stdout().flush()?;
+
+    let mut input = String::new();
+    std::io::stdin().read_line(&mut input)?;
+    let choice: usize = input
+        .trim()
+        .parse()
+        .map_err(|_| anyhow::anyhow!("无效的序号: {}", input.trim()))?;
+
+    if choice < 1 || choice > sessions.len() {
+        anyhow::bail!("序号超出范围: {}，有效范围 1-{}", choice, sessions.len());
+    }
+
+    let target = &sessions[choice - 1];
+    let target_mac = &target.calling_station_id;
+
+    // 3. 踢选中的设备下线
+    match session::logout_device(token, &cfg.portal_url, sessions, target_mac) {
+        Ok(resp) => println!("  ✓ 设备已下线: {}", resp),
+        Err(e) => {
+            eprintln!("  ✗ 踢设备下线失败: {}", e);
+            std::process::exit(1);
+        }
+    }
+
+    // 4. 重新认证
+    println!("\n  → 正在重新认证...");
+    match auth::do_auth(cfg) {
+        Ok(result) => {
+            if result.status_code == 200 {
+                println!("  ✓ 认证成功");
+            } else {
+                println!("  ✓ {}", result.message);
+            }
+        }
+        Err(e) => {
+            eprintln!("  ✗ 重新认证失败: {}", e);
+            std::process::exit(1);
+        }
+    }
+
+    Ok(())
 }

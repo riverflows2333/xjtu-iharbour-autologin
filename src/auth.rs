@@ -1,5 +1,6 @@
 use crate::crypto;
 use anyhow::Result;
+use serde::Deserialize;
 use serde_json::json;
 
 pub const PORTAL_URL: &str = "http://10.184.6.32/portal-conversion/api/v3/portal/connect";
@@ -15,6 +16,30 @@ pub struct AuthConfig {
     pub mac: String,
     pub nasip: String,
     pub portal_url: String,
+}
+
+/// 认证结果，包含 token 供后续 API 调用使用
+pub struct AuthResult {
+    pub token: String,
+    pub message: String,
+    pub status_code: u16,
+}
+
+impl AuthResult {
+    /// 是否因设备数量超限而失败（服务器返回 "already have N sessions"）
+    pub fn is_session_limit(&self) -> bool {
+        self.status_code != 200 && self.message.contains("already have")
+    }
+}
+
+/// 解析解密后的 JSON 响应（兼容 200 和 400 两种情况）
+#[derive(Deserialize)]
+struct AuthResponseJson {
+    #[serde(rename = "statusCode")]
+    status_code: u16,
+    token: Option<String>,
+    #[serde(rename = "errorDescription")]
+    error_description: Option<String>,
 }
 
 impl AuthConfig {
@@ -33,30 +58,43 @@ impl AuthConfig {
     }
 }
 
-/// 执行认证，返回服务器响应（已尝试解密）
-pub fn do_auth(cfg: &AuthConfig) -> Result<String> {
+/// 执行认证，返回包含 token 的结果
+pub fn do_auth(cfg: &AuthConfig) -> Result<AuthResult> {
     let payload = cfg.build_payload();
     let encrypted = crypto::encrypt_value(&payload);
 
     println!("  → 正在连接 {} ...", cfg.portal_url);
 
-    let response = ureq::post(&cfg.portal_url)
+    // ureq 将 4xx 视为 Err，但 400 响应中仍含有 token，需要提取 body
+    let body = match ureq::post(&cfg.portal_url)
         .set("Content-Type", "application/json")
-        .send_string(&encrypted)?;
-
-    let status = response.status();
-    let body = response.into_string().unwrap_or_default();
-
-    // 尝试解密响应体
-    let decoded = if !body.trim().is_empty() {
-        crypto::decrypt(body.trim()).unwrap_or_else(|_| body.clone())
-    } else {
-        "(空响应)".to_string()
+        .send_string(&encrypted)
+    {
+        Ok(resp) => resp.into_string().unwrap_or_default(),
+        Err(ureq::Error::Status(_code, resp)) => resp.into_string().unwrap_or_default(),
+        Err(e) => return Err(anyhow::anyhow!("网络请求失败: {}", e)),
     };
 
-    if status == 200 {
-        Ok(decoded)
-    } else {
-        anyhow::bail!("HTTP {} — {}", status, decoded)
+    if body.trim().is_empty() {
+        return Err(anyhow::anyhow!("服务器返回空响应"));
     }
+
+    let decrypted = crypto::decrypt(body.trim())?;
+
+    let parsed: AuthResponseJson = serde_json::from_str(&decrypted)
+        .map_err(|e| anyhow::anyhow!("解析响应失败: {} (原文: {})", e, decrypted))?;
+
+    let token = parsed
+        .token
+        .ok_or_else(|| anyhow::anyhow!("响应中未包含 token (原文: {})", decrypted))?;
+
+    let message = match parsed.error_description {
+        Some(desc) => desc,
+        None => match parsed.status_code {
+            200 => "认证成功".to_string(),
+            _ => format!("状态码: {}", parsed.status_code),
+        },
+    };
+
+    Ok(AuthResult { token, message, status_code: parsed.status_code })
 }
