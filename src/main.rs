@@ -7,7 +7,7 @@ mod monitor;
 mod netinfo;
 mod session;
 
-use auth::{AuthConfig, DEFAULT_NASIP, PORTAL_URL};
+use auth::{AuthConfig, DEFAULT_DEVICE_TYPE, DEFAULT_NASIP, PORTAL_URL};
 
 // ─── CLI 定义 ────────────────────────────────────────────────────────────────
 
@@ -34,6 +34,10 @@ enum Commands {
         /// 密码
         #[arg(short, long)]
         password: String,
+
+        /// 设备名称（映射到 deviceType）
+        #[arg(short = 'n', long = "name", default_value_t = default_device_type())]
+        name: String,
 
         /// 用户 IP（默认自动从校园网段 10.180~10.184 探测）
         #[arg(long)]
@@ -166,6 +170,7 @@ fn main() -> Result<()> {
         Commands::Auth {
             username,
             password,
+            name,
             user_ip,
             mac,
             nasip,
@@ -179,6 +184,7 @@ fn main() -> Result<()> {
             let cfg = AuthConfig {
                 username,
                 password,
+                device_type: name,
                 user_ip: resolved_ip,
                 mac: resolved_mac,
                 nasip,
@@ -230,6 +236,7 @@ fn main() -> Result<()> {
                     Some(AuthConfig {
                         username: u,
                         password: p,
+                        device_type: default_device_type(),
                         user_ip: resolved_ip,
                         mac: resolved_mac,
                         nasip,
@@ -264,6 +271,7 @@ fn main() -> Result<()> {
             let cfg = AuthConfig {
                 username,
                 password,
+                device_type: default_device_type(),
                 user_ip: resolved_ip,
                 mac: resolved_mac,
                 nasip,
@@ -304,6 +312,7 @@ fn main() -> Result<()> {
             let cfg = AuthConfig {
                 username,
                 password,
+                device_type: default_device_type(),
                 user_ip: resolved_ip,
                 mac: resolved_mac,
                 nasip,
@@ -375,6 +384,16 @@ fn resolve_netinfo(user_ip: Option<String>, mac: Option<String>) -> Result<(Stri
             Ok((info.user_ip, info.mac))
         }
     }
+}
+
+/// 默认设备名称：优先使用主机名，失败时回退为 pc
+fn default_device_type() -> String {
+    hostname::get()
+        .ok()
+        .and_then(|name| name.into_string().ok())
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| DEFAULT_DEVICE_TYPE.to_string())
 }
 
 /// 设备超限时的交互式处理：列出在线设备 → 用户选择 → 踢下线 → 重新认证
