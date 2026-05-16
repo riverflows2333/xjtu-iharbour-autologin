@@ -5,10 +5,12 @@ use serde_json::json;
 pub const PORTAL_URL: &str = "http://10.184.6.32/portal-conversion/api/v3/portal/connect";
 pub const REDIRECT_BASE: &str = "http://10.184.6.32:80/";
 pub const DEFAULT_NASIP: &str = "10.6.33.9";
+pub const DEFAULT_DEVICE_TYPE: &str = "pc";
 
 pub struct AuthConfig {
     pub username: String,
     pub password: String,
+    pub device_type: String,
     pub user_ip: String,
     pub mac: String,
     pub nasip: String,
@@ -23,7 +25,7 @@ impl AuthConfig {
             REDIRECT_BASE, self.user_ip, self.nasip, self.mac
         );
         json!({
-            "deviceType": "PC",
+            "deviceType": self.device_type,
             "redirectUrl": redirect_url,
             "webAuthUser": format!("{}@xjtu", self.username),
             "webAuthPassword": self.password

@@ -6,7 +6,7 @@ mod crypto;
 mod monitor;
 mod netinfo;
 
-use auth::{AuthConfig, DEFAULT_NASIP, PORTAL_URL};
+use auth::{AuthConfig, DEFAULT_DEVICE_TYPE, DEFAULT_NASIP, PORTAL_URL};
 
 // ─── CLI 定义 ────────────────────────────────────────────────────────────────
 
@@ -33,6 +33,10 @@ enum Commands {
         /// 密码
         #[arg(short, long)]
         password: String,
+
+        /// 设备名称（映射到 deviceType）
+        #[arg(short = 'n', long = "name", default_value = DEFAULT_DEVICE_TYPE)]
+        name: String,
 
         /// 用户 IP（默认自动从校园网段 10.180~10.184 探测）
         #[arg(long)]
@@ -107,6 +111,7 @@ fn main() -> Result<()> {
         Commands::Auth {
             username,
             password,
+            name,
             user_ip,
             mac,
             nasip,
@@ -120,6 +125,7 @@ fn main() -> Result<()> {
             let cfg = AuthConfig {
                 username,
                 password,
+                device_type: name,
                 user_ip: resolved_ip,
                 mac: resolved_mac,
                 nasip,
@@ -161,6 +167,7 @@ fn main() -> Result<()> {
                     Some(AuthConfig {
                         username: u,
                         password: p,
+                        device_type: DEFAULT_DEVICE_TYPE.to_string(),
                         user_ip: resolved_ip,
                         mac: resolved_mac,
                         nasip,
