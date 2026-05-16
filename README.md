@@ -46,7 +46,7 @@ cross +nightly build --release --target mipsel-unknown-linux-musl -Z build-std
 ### `auth` — 立即认证
 
 ```bash
-xjtu-login auth --username <学号> --password <密码>
+xjtu-login auth --username <学号> --password <密码> [--name <设备名>]
 ```
 
 **选项：**
@@ -55,6 +55,7 @@ xjtu-login auth --username <学号> --password <密码>
 |------|--------|------|
 | `-u, --username` | （必填） | 学号，不含 `@xjtu` 后缀 |
 | `-p, --password` | （必填） | 密码 |
+| `-n, --name` | 主机名（失败时回退 `pc`） | 不传则自动读取当前主机名 |
 | `--user-ip` | 自动探测 | 本机 IP，优先匹配 `10.180~10.184` 网段 |
 | `--mac` | 自动探测 | 本机 MAC 地址（格式 `aa:bb:cc:dd:ee:ff`） |
 | `--nasip` | `10.6.33.9` | NAS 设备 IP |
@@ -66,6 +67,9 @@ xjtu-login auth --username <学号> --password <密码>
 ```bash
 # 自动探测 IP/MAC，直接认证
 xjtu-login auth -u 1234567890 -p mypassword
+
+# 指定设备名称
+xjtu-login auth -u 1234567890 -p mypassword -n WorkPC
 
 # 手动指定 IP 与 MAC
 xjtu-login auth -u 1234567890 -p mypassword --user-ip 10.181.10.5 --mac f2:ad:66:23:81:2d
