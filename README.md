@@ -1,10 +1,10 @@
 # xjtu-iharbour-autologin
 
-xjtu创新港校园网自动登录与在线监测工具，使用 Rust 编写。
+XJTU 创新港校园网自动登录与在线监测工具，使用 Rust 编写。
 
 ## 功能
 
-- **`auth`** — 立即发起一次认证登录，自动探测本机 IP 与 MAC
+- **`auth`** — 立即发起一次认证登录，自动探测本机 IP 与 MAC（超限时会进入交互式踢设备流程）
 - **`list`** — 列出当前账号下所有在线设备
 - **`logout`** — 按 MAC 地址踢指定设备下线
 - **`monitor`** — 持续监测网络在线状态，断线后自动重连
@@ -98,9 +98,9 @@ nasip = "10.6.33.9"
 
 - **`[account].username`**: 学号（不含 `@xjtu`）；可选，未通过命令行提供时从这里读取。
 - **`[account].password`**: 密码；可选，未通过命令行提供时从这里读取。
-- **`[current].device`**: 当前使用的设备名；可选，程序会优先使用它去匹配 `[devices.设备名]`。
-- **`[devices.name].ip`**: 固定 IP，或写成 `auto` 让程序自动探测；可选。
-- **`[devices.name].mac`**: 固定 MAC，或写成 `auto` 让程序自动探测；可选。
+- **`[current].device`**: 当前使用的设备名；可选，程序会优先使用它去匹配 `[devices.<name>]`。
+- **`[devices.<name>].ip`**: 固定 IP，或写成 `auto` 让程序自动探测；可选。
+- **`[devices.<name>].mac`**: 固定 MAC，或写成 `auto` 让程序自动探测；可选。
 - **`[auth].nasip`**: NAS 设备 IP；可选，若未提供将使用内置默认值或命令行参数覆盖。
 
 注意：配置文件中的字段都是可选的，命令行参数优先级更高。
@@ -115,7 +115,7 @@ xjtu-login auth [--device <设备名>] [--username <学号>] [--password <密码
 
 | 参数 | 默认值 | 说明 |
 | ------ | -------- | ------ |
-| `--device` | `[current].device` / 主机名 | 选择设备配置（对应 `[devices.<name>]`，包含 ip/mac/name）。若不指定，则使用本机：ip/mac 自动探测，name 从系统主机名获取。 |
+| `-d，--device` | `[current].device` / 主机名 | 选择设备配置（对应 `[devices.<name>]`，包含 ip/mac/name）。若不指定，则使用本机：ip/mac 自动探测，name 从系统主机名获取。 |
 | `-u, --username` | 必填（或在配置文件中提供） | 学号，不含 `@xjtu` 后缀 |
 | `-p, --password` | 必填（或在配置文件中提供） | 密码 |
 | `-n, --name` | 设备名（显示名覆盖） | 显示连接名称（写入 `deviceType`，仅覆盖显示名，不会改变 ip/mac 的选择） |
@@ -134,7 +134,7 @@ xjtu-login auth -u 1234567890 -p mypassword
 # 指定要使用的设备配置
 xjtu-login auth --device labpc -u 1234567890 -p mypassword
 
-# 指定设备名称
+# 指定显示连接名称
 xjtu-login auth -u 1234567890 -p mypassword -n WorkPC
 
 # 手动指定 IP 与 MAC
@@ -149,7 +149,7 @@ xjtu-login auth -u 1234567890 -p mypassword --dry-run
 ### `monitor` — 持续监测
 
 ```bash
-xjtu-login monitor [--device <设备名>] [--username <学号>] [--password <密码>] [选项]
+xjtu-login monitor [--username <学号>] [--password <密码>] [选项]
 ```
 
 **选项：**
@@ -184,7 +184,7 @@ xjtu-login monitor -u 1234567890 -p mypassword --interval 30 &
 ### `list` — 列出在线设备
 
 ```bash
-xjtu-login list [--device <设备名>] [--username <学号>] [--password <密码>]
+xjtu-login list [--username <学号>] [--password <密码>]
 ```
 
 **选项：**
@@ -212,24 +212,24 @@ xjtu-login list -u 1234567890 -p mypassword
 ### `logout` — 登出指定设备
 
 ```bash
-xjtu-login logout [--device <设备名>] [--username <学号>] [--password <密码>] --target-mac <MAC地址>
+xjtu-login logout [--device <设备名>] [--username <学号>] [--password <密码>] [--target-mac <MAC地址>]
 ```
 
 **选项：**
 
 | 参数 | 默认值 | 说明 |
 | ------ | -------- | ------ |
-| `--device` | `[current].device` / 主机名 | 选择设备配置（对应 `[devices.<name>]`，包含 ip/mac/name）。若不指定，则使用本机：ip/mac 自动探测，name 从系统主机名获取。 |
+| `-d, --device` | `[current].device` / 主机名 | 选择设备配置（对应 `[devices.<name>]`，包含 ip/mac/name）。若不指定，则使用本机：ip/mac 自动探测，name 从系统主机名获取。 |
 | `-u, --username` | 必填（或在配置文件中提供） | 学号 |
 | `-p, --password` | 必填（或在配置文件中提供） | 密码 |
 | `-n, --name` | 设备名（显示名覆盖） | 显示连接名称（写入 `deviceType`，仅覆盖显示名，不会改变 ip/mac 的选择） |
-| `-m, --target-mac` | （必填） | 要踢下线的设备 MAC，支持 `:` 或 `-` 分隔 |
+| `-m, --target-mac` | （可选） | 要踢下线的设备 MAC，支持 `:` 或 `-` 分隔；如果显式传入，会优先使用该值 |
 | `--user-ip` | 自动探测 | 本机 IP，作用同 `auth`；不传则自动探测 |
 | `--mac` | 自动探测 | 本机 MAC 地址，作用同 `auth`；不传则自动探测 |
 | `--nasip` | 配置文件 / 内置默认值 | 同 `auth` |
 | `--portal-url` | 命令行参数 / 内置默认值 | 同 `auth` |
 
-工具会自动认证 → 查询在线设备 → 按 MAC 匹配 → 发送登出请求。
+工具会自动认证 → 查询在线设备 → 按 MAC 匹配 → 发送登出请求。若显式传入 `-m/--target-mac`，会优先使用该值；否则才会尝试使用 `--device` 对应配置里的 `mac`。
 
 **示例：**
 
@@ -239,6 +239,9 @@ xjtu-login list -u 1234567890 -p mypassword
 
 # 踢指定设备下线
 xjtu-login logout -u 1234567890 -p mypassword -m f2:ad:66:23:81:2d
+
+# 或者按配置中的设备 mac 踢下线
+xjtu-login logout --device labpc -u 1234567890 -p mypassword
 ```
 
 ---

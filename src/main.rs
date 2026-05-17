@@ -143,7 +143,7 @@ enum Commands {
     /// 登出指定 MAC 地址的设备
     Logout {
         /// 指定配置文件中的设备名称。若未指定则自动探测本机信息。
-        #[arg(long, value_name = "DEVICENAME")]
+        #[arg(short, long, value_name = "DEVICENAME")]
         device: Option<String>,
 
         /// 用户名
@@ -160,7 +160,7 @@ enum Commands {
 
         /// 要踢下线的设备 MAC 地址（支持 : 或 - 分隔）
         #[arg(short = 'm', long)]
-        target_mac: String,
+        target_mac: Option<String>,
 
         /// 用户 IP（默认自动探测）
         #[arg(long)]
@@ -366,7 +366,7 @@ fn main() -> Result<()> {
             let portal_url = resolve_portal_url(portal_url);
             let (resolved_ip, resolved_mac) =
                 resolve_netinfo(user_ip, mac, &selected_device, &config)?;
-
+            let target_mac = resolve_logout_target_mac(target_mac, &selected_device, &config)?;
             let cfg = AuthConfig {
                 username,
                 password,
@@ -492,6 +492,23 @@ fn resolve_selected_device(device: Option<String>, config: &config::AppConfig) -
 
 fn resolve_display_name(name: Option<String>, selected_device: &str) -> String {
     name.unwrap_or_else(|| selected_device.to_string())
+}
+
+fn resolve_logout_target_mac(
+    target_mac: Option<String>,
+    selected_device: &str,
+    config: &config::AppConfig,
+) -> Result<String> {
+    if let Some(target_mac) = target_mac {
+        return Ok(target_mac);
+    }
+
+    config.device_mac(selected_device).ok_or_else(|| {
+        anyhow::anyhow!(
+            "缺少要踢下线的 MAC：请通过 -m/--target-mac 提供，或在 [devices.{}] 中配置 mac",
+            selected_device
+        )
+    })
 }
 
 fn resolve_nasip(nasip: Option<String>, config: &config::AppConfig) -> String {
