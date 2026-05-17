@@ -213,19 +213,31 @@ fn main() -> Result<()> {
             let (username, password) = resolve_credentials(username, password, &config)?;
             let selected_device = resolve_selected_device(device, &config)?;
             let device_type = resolve_display_name(name, &selected_device);
-            let nasip = resolve_nasip(nasip, &config);
             let portal_url = resolve_portal_url(portal_url);
-            let (resolved_ip, resolved_mac) =
-                resolve_netinfo(user_ip, mac, &selected_device, &config)?;
-            println!("  IP  : {}", resolved_ip);
-            println!("  MAC : {}", resolved_mac);
+
+            let resolved = resolve_netinfo_full(user_ip, mac, &selected_device, &config)?;
+
+            // Portal 探测发现已在线，无需认证
+            if resolved.already_online {
+                println!("✓ 网络已在线，无需认证");
+                return Ok(());
+            }
+
+            // 优先使用 Portal 探测到的 nasip，其次命令行/配置，最后默认值
+            let nasip = nasip
+                .or(resolved.portal_nasip)
+                .or_else(|| config.auth.nasip.clone())
+                .unwrap_or_else(|| DEFAULT_NASIP.to_string());
+
+            println!("  IP  : {}", resolved.user_ip);
+            println!("  MAC : {}", resolved.mac);
 
             let cfg = AuthConfig {
                 username,
                 password,
                 device_type,
-                user_ip: resolved_ip,
-                mac: resolved_mac,
+                user_ip: resolved.user_ip,
+                mac: resolved.mac,
                 nasip,
                 portal_url,
             };
@@ -394,31 +406,103 @@ fn main() -> Result<()> {
 
 // ─── 辅助 ────────────────────────────────────────────────────────────────────
 
-/// 解析 IP / MAC：优先使用命令行传入值，否则自动探测
+/// 网络信息解析结果
+struct ResolvedNetInfo {
+    pub user_ip: String,
+    pub mac: String,
+    /// Portal 探测时可能同时获得 nasip
+    pub portal_nasip: Option<String>,
+    /// 是否已在线（Portal 返回 204）
+    pub already_online: bool,
+}
+
+/// 解析 IP / MAC：
+/// 1. 命令行 / 配置文件显式指定 → 直接使用
+/// 2. 均未指定 → 先通过 Portal 重定向探测 WAN 口信息
+/// 3. Portal 探测失败 → 回退到本地网络接口探测
+fn resolve_netinfo_full(
+    user_ip: Option<String>,
+    mac: Option<String>,
+    device_name: &str,
+    config: &config::AppConfig,
+) -> Result<ResolvedNetInfo> {
+    let user_ip = user_ip.or_else(|| config.device_ip(device_name));
+    let mac = mac.or_else(|| config.device_mac(device_name));
+
+    match (user_ip, mac) {
+        // 均已指定，直接使用
+        (Some(ip), Some(m)) => Ok(ResolvedNetInfo {
+            user_ip: ip,
+            mac: m,
+            portal_nasip: None,
+            already_online: false,
+        }),
+        // 部分指定，补充缺失部分
+        (Some(ip), None) => {
+            let info = netinfo::detect_netinfo(None)?;
+            Ok(ResolvedNetInfo {
+                user_ip: ip,
+                mac: info.mac,
+                portal_nasip: None,
+                already_online: false,
+            })
+        }
+        (None, Some(m)) => {
+            let info = netinfo::detect_netinfo(None)?;
+            Ok(ResolvedNetInfo {
+                user_ip: info.user_ip,
+                mac: m,
+                portal_nasip: None,
+                already_online: false,
+            })
+        }
+        // 均未指定：优先 Portal 探测，回退本地接口
+        (None, None) => {
+            println!("  → 正在通过 Portal 探测网络信息...");
+            match netinfo::detect_from_portal() {
+                Ok(netinfo::PortalDetectResult::AlreadyOnline) => Ok(ResolvedNetInfo {
+                    user_ip: String::new(),
+                    mac: String::new(),
+                    portal_nasip: None,
+                    already_online: true,
+                }),
+                Ok(netinfo::PortalDetectResult::NeedAuth {
+                    user_ip,
+                    mac,
+                    nasip,
+                }) => {
+                    println!("  ✓ 从 Portal 获取到 WAN 信息");
+                    Ok(ResolvedNetInfo {
+                        user_ip,
+                        mac,
+                        portal_nasip: nasip,
+                        already_online: false,
+                    })
+                }
+                Err(_) => {
+                    println!("  ! Portal 探测失败，回退到本地接口探测");
+                    let info = netinfo::detect_netinfo(None)?;
+                    Ok(ResolvedNetInfo {
+                        user_ip: info.user_ip,
+                        mac: info.mac,
+                        portal_nasip: None,
+                        already_online: false,
+                    })
+                }
+            }
+        }
+    }
+}
+
+/// 兼容旧调用的简化版本（不处理 already_online）
 fn resolve_netinfo(
     user_ip: Option<String>,
     mac: Option<String>,
     device_name: &str,
     config: &config::AppConfig,
 ) -> Result<(String, String)> {
-    let user_ip = user_ip.or_else(|| config.device_ip(device_name));
-    let mac = mac.or_else(|| config.device_mac(device_name));
-
-    match (user_ip, mac) {
-        (Some(ip), Some(m)) => Ok((ip, m)),
-        (Some(ip), None) => {
-            let info = netinfo::detect_netinfo(None)?;
-            Ok((ip, info.mac))
-        }
-        (None, Some(m)) => {
-            let info = netinfo::detect_netinfo(None)?;
-            Ok((info.user_ip, m))
-        }
-        (None, None) => {
-            let info = netinfo::detect_netinfo(None)?;
-            Ok((info.user_ip, info.mac))
-        }
-    }
+    let resolved = resolve_netinfo_full(user_ip, mac, device_name, config)?;
+    Ok((resolved.user_ip, resolved.mac))
 }
 
 fn resolve_credentials(
