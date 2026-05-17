@@ -503,12 +503,12 @@ fn resolve_logout_target_mac(
         return Ok(target_mac);
     }
 
-    config.device_mac(selected_device).ok_or_else(|| {
-        anyhow::anyhow!(
-            "缺少要踢下线的 MAC：请通过 -m/--target-mac 提供，或在 [devices.{}] 中配置 mac",
-            selected_device
-        )
-    })
+    if let Some(config_mac) = config.device_mac(selected_device) {
+        return Ok(config_mac);
+    }
+
+    // 没有显式配置时，按当前设备自动探测，兼容未提供配置文件或配置为 auto 的场景。
+    Ok(netinfo::detect_netinfo(None)?.mac)
 }
 
 fn resolve_nasip(nasip: Option<String>, config: &config::AppConfig) -> String {
