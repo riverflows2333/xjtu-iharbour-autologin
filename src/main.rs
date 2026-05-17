@@ -1,7 +1,9 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand};
+use std::path::PathBuf;
 
 mod auth;
+mod config;
 mod crypto;
 mod monitor;
 mod netinfo;
@@ -19,6 +21,10 @@ use auth::{AuthConfig, DEFAULT_DEVICE_TYPE, DEFAULT_NASIP, PORTAL_URL};
     long_about = None
 )]
 struct Cli {
+    /// 指定配置文件路径
+    #[arg(short, long, global = true, value_name = "FILE")]
+    config: Option<PathBuf>,
+
     #[command(subcommand)]
     command: Commands,
 }
@@ -27,17 +33,21 @@ struct Cli {
 enum Commands {
     /// 立即执行一次认证登录
     Auth {
-        /// 用户名（不含 @xjtu 后缀，如 3123304143）
+        /// 指定配置文件中的设备名称。若未指定则自动探测本机信息。
+        #[arg(short, long, value_name = "DEVICENAME")]
+        device: Option<String>,
+
+        /// 用户名（不含 @xjtu 后缀，如 3xxxxxxxxx）
         #[arg(short, long)]
-        username: String,
+        username: Option<String>,
 
         /// 密码
         #[arg(short, long)]
-        password: String,
+        password: Option<String>,
 
-        /// 设备名称（映射到 deviceType）
-        #[arg(short = 'n', long = "name", default_value_t = default_device_type())]
-        name: String,
+        /// 显示连接名称（映射到 deviceType，仅覆盖显示名，不会改变 ip/mac 的选择）
+        #[arg(short, long)]
+        name: Option<String>,
 
         /// 用户 IP（默认自动从校园网段 10.180~10.184 探测）
         #[arg(long)]
@@ -48,12 +58,12 @@ enum Commands {
         mac: Option<String>,
 
         /// NAS IP
-        #[arg(long, default_value = DEFAULT_NASIP)]
-        nasip: String,
+        #[arg(long)]
+        nasip: Option<String>,
 
         /// Portal API 地址
-        #[arg(long, default_value = PORTAL_URL)]
-        portal_url: String,
+        #[arg(long)]
+        portal_url: Option<String>,
 
         /// 仅打印 payload（明文 + 密文），不发送请求
         #[arg(long)]
@@ -69,6 +79,10 @@ enum Commands {
         /// 密码
         #[arg(short, long)]
         password: Option<String>,
+
+        /// 显示连接名称（映射到 deviceType，仅覆盖显示名，不会改变 ip/mac 的选择）
+        #[arg(short, long)]
+        name: Option<String>,
 
         /// 检测间隔（秒）
         #[arg(long, default_value_t = 30)]
@@ -87,23 +101,27 @@ enum Commands {
         mac: Option<String>,
 
         /// NAS IP
-        #[arg(long, default_value = DEFAULT_NASIP)]
-        nasip: String,
+        #[arg(long)]
+        nasip: Option<String>,
 
         /// Portal API 地址
-        #[arg(long, default_value = PORTAL_URL)]
-        portal_url: String,
+        #[arg(long)]
+        portal_url: Option<String>,
     },
 
-    /// 列出当前在线设备
+    /// 尝试登录并列出当前在线设备
     List {
         /// 用户名
         #[arg(short, long)]
-        username: String,
+        username: Option<String>,
 
         /// 密码
         #[arg(short, long)]
-        password: String,
+        password: Option<String>,
+
+        /// 显示连接名称（映射到 deviceType，仅覆盖显示名，不会改变 ip/mac 的选择）
+        #[arg(short, long)]
+        name: Option<String>,
 
         /// 用户 IP（默认自动探测）
         #[arg(long)]
@@ -114,23 +132,31 @@ enum Commands {
         mac: Option<String>,
 
         /// NAS IP
-        #[arg(long, default_value = DEFAULT_NASIP)]
-        nasip: String,
+        #[arg(long)]
+        nasip: Option<String>,
 
         /// Portal API 地址
-        #[arg(long, default_value = PORTAL_URL)]
-        portal_url: String,
+        #[arg(long)]
+        portal_url: Option<String>,
     },
 
     /// 登出指定 MAC 地址的设备
     Logout {
+        /// 指定配置文件中的设备名称。若未指定则自动探测本机信息。
+        #[arg(long, value_name = "DEVICENAME")]
+        device: Option<String>,
+
         /// 用户名
         #[arg(short, long)]
-        username: String,
+        username: Option<String>,
 
         /// 密码
         #[arg(short, long)]
-        password: String,
+        password: Option<String>,
+
+        /// 显示连接名称（映射到 deviceType，仅覆盖显示名，不会改变 ip/mac 的选择）
+        #[arg(short, long)]
+        name: Option<String>,
 
         /// 要踢下线的设备 MAC 地址（支持 : 或 - 分隔）
         #[arg(short = 'm', long)]
@@ -145,12 +171,12 @@ enum Commands {
         mac: Option<String>,
 
         /// NAS IP
-        #[arg(long, default_value = DEFAULT_NASIP)]
-        nasip: String,
+        #[arg(long)]
+        nasip: Option<String>,
 
         /// Portal API 地址
-        #[arg(long, default_value = PORTAL_URL)]
-        portal_url: String,
+        #[arg(long)]
+        portal_url: Option<String>,
     },
 
     /// 解密一段 hex 密文（调试用）
@@ -164,10 +190,17 @@ enum Commands {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    let (config, used_path) = config::load_config_with(cli.config.clone())?;
+    if let Some(p) = used_path {
+        println!("使用配置文件: {}", p.display());
+    } else {
+        println!("未找到配置文件，使用内置默认或命令行参数。");
+    }
 
     match cli.command {
         // ── auth ──────────────────────────────────────────────────────────
         Commands::Auth {
+            device,
             username,
             password,
             name,
@@ -177,14 +210,20 @@ fn main() -> Result<()> {
             portal_url,
             dry_run,
         } => {
-            let (resolved_ip, resolved_mac) = resolve_netinfo(user_ip, mac)?;
+            let (username, password) = resolve_credentials(username, password, &config)?;
+            let selected_device = resolve_selected_device(device, &config)?;
+            let device_type = resolve_display_name(name, &selected_device);
+            let nasip = resolve_nasip(nasip, &config);
+            let portal_url = resolve_portal_url(portal_url);
+            let (resolved_ip, resolved_mac) =
+                resolve_netinfo(user_ip, mac, &selected_device, &config)?;
             println!("  IP  : {}", resolved_ip);
             println!("  MAC : {}", resolved_mac);
 
             let cfg = AuthConfig {
                 username,
                 password,
-                device_type: name,
+                device_type,
                 user_ip: resolved_ip,
                 mac: resolved_mac,
                 nasip,
@@ -223,24 +262,28 @@ fn main() -> Result<()> {
             password,
             interval,
             count,
+            name,
             user_ip,
             mac,
             nasip,
             portal_url,
         } => {
-            let auth_cfg = match (username, password) {
-                (Some(u), Some(p)) => {
-                    let (resolved_ip, resolved_mac) = resolve_netinfo(user_ip, mac)?;
+            let selected_device = resolve_selected_device(None, &config)?;
+            let auth_cfg = match resolve_credentials_opt(username, password, &config) {
+                Some((u, p)) => {
+                    let device_type = resolve_display_name(name, &selected_device);
+                    let (resolved_ip, resolved_mac) =
+                        resolve_netinfo(user_ip, mac, &selected_device, &config)?;
                     println!("  IP  : {}", resolved_ip);
                     println!("  MAC : {}", resolved_mac);
                     Some(AuthConfig {
                         username: u,
                         password: p,
-                        device_type: default_device_type(),
+                        device_type,
                         user_ip: resolved_ip,
                         mac: resolved_mac,
-                        nasip,
-                        portal_url,
+                        nasip: resolve_nasip(nasip, &config),
+                        portal_url: resolve_portal_url(portal_url),
                     })
                 }
                 _ => {
@@ -261,17 +304,24 @@ fn main() -> Result<()> {
         Commands::List {
             username,
             password,
+            name,
             user_ip,
             mac,
             nasip,
             portal_url,
         } => {
-            let (resolved_ip, resolved_mac) = resolve_netinfo(user_ip, mac)?;
+            let (username, password) = resolve_credentials(username, password, &config)?;
+            let selected_device = resolve_selected_device(None, &config)?;
+            let device_type = resolve_display_name(name, &selected_device);
+            let nasip = resolve_nasip(nasip, &config);
+            let portal_url = resolve_portal_url(portal_url);
+            let (resolved_ip, resolved_mac) =
+                resolve_netinfo(user_ip, mac, &selected_device, &config)?;
 
             let cfg = AuthConfig {
                 username,
                 password,
-                device_type: default_device_type(),
+                device_type,
                 user_ip: resolved_ip,
                 mac: resolved_mac,
                 nasip,
@@ -299,20 +349,28 @@ fn main() -> Result<()> {
 
         // ── logout ─────────────────────────────────────────────────────────
         Commands::Logout {
+            device,
             username,
             password,
+            name,
             target_mac,
             user_ip,
             mac,
             nasip,
             portal_url,
         } => {
-            let (resolved_ip, resolved_mac) = resolve_netinfo(user_ip, mac)?;
+            let (username, password) = resolve_credentials(username, password, &config)?;
+            let selected_device = resolve_selected_device(device, &config)?;
+            let device_type = resolve_display_name(name, &selected_device);
+            let nasip = resolve_nasip(nasip, &config);
+            let portal_url = resolve_portal_url(portal_url);
+            let (resolved_ip, resolved_mac) =
+                resolve_netinfo(user_ip, mac, &selected_device, &config)?;
 
             let cfg = AuthConfig {
                 username,
                 password,
-                device_type: default_device_type(),
+                device_type,
                 user_ip: resolved_ip,
                 mac: resolved_mac,
                 nasip,
@@ -344,7 +402,7 @@ fn main() -> Result<()> {
                 &session_resp.sessions,
                 &target_mac,
             ) {
-                Ok(resp) => println!("✓ 设备已下线\n{}", resp),
+                Ok(resp) => println!("  ✓ 设备已下线: {}", resp),
                 Err(e) => {
                     eprintln!("✗ 登出失败: {}", e);
                     std::process::exit(1);
@@ -368,7 +426,15 @@ fn main() -> Result<()> {
 // ─── 辅助 ────────────────────────────────────────────────────────────────────
 
 /// 解析 IP / MAC：优先使用命令行传入值，否则自动探测
-fn resolve_netinfo(user_ip: Option<String>, mac: Option<String>) -> Result<(String, String)> {
+fn resolve_netinfo(
+    user_ip: Option<String>,
+    mac: Option<String>,
+    device_name: &str,
+    config: &config::AppConfig,
+) -> Result<(String, String)> {
+    let user_ip = user_ip.or_else(|| config.device_ip(device_name));
+    let mac = mac.or_else(|| config.device_mac(device_name));
+
     match (user_ip, mac) {
         (Some(ip), Some(m)) => Ok((ip, m)),
         (Some(ip), None) => {
@@ -384,6 +450,58 @@ fn resolve_netinfo(user_ip: Option<String>, mac: Option<String>) -> Result<(Stri
             Ok((info.user_ip, info.mac))
         }
     }
+}
+
+fn resolve_credentials(
+    username: Option<String>,
+    password: Option<String>,
+    config: &config::AppConfig,
+) -> Result<(String, String)> {
+    resolve_credentials_opt(username, password, config)
+        .ok_or_else(|| anyhow::anyhow!("缺少用户名或密码，请通过命令行或配置文件提供"))
+}
+
+fn resolve_credentials_opt(
+    username: Option<String>,
+    password: Option<String>,
+    config: &config::AppConfig,
+) -> Option<(String, String)> {
+    let username = username.or_else(|| config.username());
+    let password = password.or_else(|| config.password());
+
+    match (username, password) {
+        (Some(username), Some(password)) => Some((username, password)),
+        _ => None,
+    }
+}
+
+fn resolve_selected_device(device: Option<String>, config: &config::AppConfig) -> Result<String> {
+    if let Some(selected_device) = device.or_else(|| config.current.device.clone()) {
+        if config.device(&selected_device).is_none() {
+            anyhow::bail!(
+                "设备配置不存在: {}（请在配置文件中添加 [devices.{}]）",
+                selected_device,
+                selected_device
+            );
+        }
+        return Ok(selected_device);
+    }
+
+    Ok(default_device_type())
+}
+
+fn resolve_display_name(name: Option<String>, selected_device: &str) -> String {
+    name.unwrap_or_else(|| selected_device.to_string())
+}
+
+fn resolve_nasip(nasip: Option<String>, config: &config::AppConfig) -> String {
+    nasip
+        .or_else(|| config.auth.nasip.clone())
+        .unwrap_or_else(|| DEFAULT_NASIP.to_string())
+}
+
+fn resolve_portal_url(portal_url: Option<String>) -> String {
+    portal_url.unwrap_or_else(|| PORTAL_URL.to_string())
 }
 
 /// 默认设备名称：优先使用主机名，失败时回退为 pc
