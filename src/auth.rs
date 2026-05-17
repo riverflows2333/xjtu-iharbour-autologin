@@ -96,5 +96,9 @@ pub fn do_auth(cfg: &AuthConfig) -> Result<AuthResult> {
         },
     };
 
-    Ok(AuthResult { token, message, status_code: parsed.status_code })
+    Ok(AuthResult {
+        token,
+        message,
+        status_code: parsed.status_code,
+    })
 }

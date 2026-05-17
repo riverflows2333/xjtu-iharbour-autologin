@@ -164,12 +164,7 @@ pub fn logout_device(
     let session = sessions
         .iter()
         .find(|s| normalize_mac(&s.calling_station_id) == norm_target)
-        .ok_or_else(|| {
-            anyhow!(
-                "未找到 MAC 为 {} 的在线设备，请先用 list 确认",
-                target_mac
-            )
-        })?;
+        .ok_or_else(|| anyhow!("未找到 MAC 为 {} 的在线设备，请先用 list 确认", target_mac))?;
 
     println!(
         "  → 正在登出设备: {} (IP: {}, MAC: {})",
