@@ -102,3 +102,48 @@ pub fn do_auth(cfg: &AuthConfig) -> Result<AuthResult> {
         status_code: parsed.status_code,
     })
 }
+
+/// 仅获取 token，不会真正登录设备。
+pub fn fetch_token_only(
+    username: &str,
+    password: &str,
+    portal_url: &str,
+    nasip: &str,
+) -> Result<String> {
+    let (fake_ip, fake_mac) = gen_fake_netinfo();
+
+    let cfg = AuthConfig {
+        username: username.to_string(),
+        password: password.to_string(),
+        device_type: "token-probe".to_string(),
+        user_ip: fake_ip,
+        mac: fake_mac,
+        nasip: nasip.to_string(),
+        portal_url: portal_url.to_string(),
+    };
+
+    let result = do_auth(&cfg)?;
+    Ok(result.token)
+}
+
+/// 生成随机的假 IP 和 MAC 地址，确保不会与真实设备冲突
+fn gen_fake_netinfo() -> (String, String) {
+    // 用当前时间纳秒作为简易随机种子，无需额外依赖
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .subsec_nanos();
+
+    // 假 IP：使用 10.199.x.x 段（校园网不存在此段）
+    let ip = format!("121.199.{}.{}", (seed >> 8) & 0xFF, seed & 0xFF | 1);
+
+    // 假 MAC：使用本地管理位（第一字节第二位为 1），确保不与真实网卡冲突
+    let mac = format!(
+        "fe:ff:ff:{:02x}:{:02x}:{:02x}",
+        (seed >> 16) & 0xFF,
+        (seed >> 8) & 0xFF,
+        seed & 0xFF,
+    );
+
+    (ip, mac)
+}

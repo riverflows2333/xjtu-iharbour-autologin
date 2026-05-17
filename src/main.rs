@@ -304,41 +304,27 @@ fn main() -> Result<()> {
         Commands::List {
             username,
             password,
-            name,
-            user_ip,
-            mac,
+            name: _,
+            user_ip: _,
+            mac: _,
             nasip,
             portal_url,
         } => {
             let (username, password) = resolve_credentials(username, password, &config)?;
-            let selected_device = resolve_selected_device(None, &config)?;
-            let device_type = resolve_display_name(name, &selected_device);
             let nasip = resolve_nasip(nasip, &config);
             let portal_url = resolve_portal_url(portal_url);
-            let (resolved_ip, resolved_mac) =
-                resolve_netinfo(user_ip, mac, &selected_device, &config)?;
 
-            let cfg = AuthConfig {
-                username,
-                password,
-                device_type,
-                user_ip: resolved_ip,
-                mac: resolved_mac,
-                nasip,
-                portal_url: portal_url.clone(),
-            };
-
-            // 先认证获取 token
-            let result = match auth::do_auth(&cfg) {
-                Ok(r) => r,
+            // 使用假 IP/MAC 获取 token，不会真正登录设备
+            let token = match auth::fetch_token_only(&username, &password, &portal_url, &nasip) {
+                Ok(t) => t,
                 Err(e) => {
-                    eprintln!("✗ 认证失败，无法获取 token: {}", e);
+                    eprintln!("✗ 获取 token 失败: {}", e);
                     std::process::exit(1);
                 }
             };
 
             // 用 token 拉取在线设备列表
-            match session::fetch_sessions(&result.token, &portal_url) {
+            match session::fetch_sessions(&token, &portal_url) {
                 Ok(resp) => session::print_sessions_table(&resp),
                 Err(e) => {
                     eprintln!("✗ 获取设备列表失败: {}", e);
@@ -352,42 +338,30 @@ fn main() -> Result<()> {
             device,
             username,
             password,
-            name,
+            name: _,
             target_mac,
-            user_ip,
-            mac,
+            user_ip: _,
+            mac: _,
             nasip,
             portal_url,
         } => {
             let (username, password) = resolve_credentials(username, password, &config)?;
             let selected_device = resolve_selected_device(device, &config)?;
-            let device_type = resolve_display_name(name, &selected_device);
             let nasip = resolve_nasip(nasip, &config);
             let portal_url = resolve_portal_url(portal_url);
-            let (resolved_ip, resolved_mac) =
-                resolve_netinfo(user_ip, mac, &selected_device, &config)?;
             let target_mac = resolve_logout_target_mac(target_mac, &selected_device, &config)?;
-            let cfg = AuthConfig {
-                username,
-                password,
-                device_type,
-                user_ip: resolved_ip,
-                mac: resolved_mac,
-                nasip,
-                portal_url: portal_url.clone(),
-            };
 
-            // 认证获取 token
-            let auth_result = match auth::do_auth(&cfg) {
-                Ok(r) => r,
+            // 使用假 IP/MAC 获取 token，不会真正登录设备
+            let token = match auth::fetch_token_only(&username, &password, &portal_url, &nasip) {
+                Ok(t) => t,
                 Err(e) => {
-                    eprintln!("✗ 认证失败，无法获取 token: {}", e);
+                    eprintln!("✗ 获取 token 失败: {}", e);
                     std::process::exit(1);
                 }
             };
 
             // 获取在线设备列表
-            let session_resp = match session::fetch_sessions(&auth_result.token, &portal_url) {
+            let session_resp = match session::fetch_sessions(&token, &portal_url) {
                 Ok(r) => r,
                 Err(e) => {
                     eprintln!("✗ 获取设备列表失败: {}", e);
@@ -396,12 +370,7 @@ fn main() -> Result<()> {
             };
 
             // 按 MAC 查找并踢下线
-            match session::logout_device(
-                &auth_result.token,
-                &portal_url,
-                &session_resp.sessions,
-                &target_mac,
-            ) {
+            match session::logout_device(&token, &portal_url, &session_resp.sessions, &target_mac) {
                 Ok(resp) => println!("  ✓ 设备已下线: {}", resp),
                 Err(e) => {
                     eprintln!("✗ 登出失败: {}", e);
