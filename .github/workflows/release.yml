@@ -1,0 +1,174 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  # ── 矩阵并行构建全部目标 ──────────────────────────────────────────
+  build:
+    name: Build ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            use-cross: false
+            binary: xjtu-login.exe
+
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            use-cross: false
+            binary: xjtu-login
+
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-latest
+            use-cross: true
+            binary: xjtu-login
+
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-latest
+            use-cross: true
+            binary: xjtu-login
+
+          - target: mipsel-unknown-linux-musl
+            os: ubuntu-latest
+            use-cross: true
+            binary: xjtu-login
+            nightly: true
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # ── 安装原生 Rust 工具链（非 cross 目标） ──────────────────
+      - name: Install Rust toolchain
+        if: ${{ !matrix.use-cross }}
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      # ── 安装 cross ────────────────────────────────────────────
+      - name: Install cross
+        if: ${{ matrix.use-cross }}
+        run: cargo install cross --locked
+
+      # ── mipsel 需要 nightly toolchain ─────────────────────────
+      - name: Install nightly toolchain
+        if: ${{ matrix.nightly }}
+        run: rustup toolchain install nightly --profile minimal
+
+      # ── 构建：原生 cargo ──────────────────────────────────────
+      - name: Build (native)
+        if: ${{ !matrix.use-cross }}
+        run: cargo build --release --target ${{ matrix.target }}
+
+      # ── 构建：cross（普通目标） ────────────────────────────────
+      - name: Build (cross)
+        if: ${{ matrix.use-cross && !matrix.nightly }}
+        run: cross build --release --target ${{ matrix.target }}
+
+      # ── 构建：cross + nightly（mipsel 需要 build-std） ──────────
+      - name: Build (cross + nightly)
+        if: ${{ matrix.nightly }}
+        run: cross +nightly build --release --target ${{ matrix.target }} -Z build-std=std,panic_abort
+
+      # ── 打包 zip（Windows） ───────────────────────────────────
+      - name: Package (Windows)
+        if: ${{ matrix.os == 'windows-latest' }}
+        shell: pwsh
+        run: |
+          $artifact = "xjtu-login-${{ matrix.target }}.zip"
+          Compress-Archive `
+            -Path "target/${{ matrix.target }}/release/${{ matrix.binary }}" `
+            -DestinationPath $artifact
+
+      # ── 打包 zip（Linux） ─────────────────────────────────────
+      - name: Package (Linux)
+        if: ${{ matrix.os != 'windows-latest' }}
+        run: |
+          cd "target/${{ matrix.target }}/release"
+          zip "../../../xjtu-login-${{ matrix.target }}.zip" "${{ matrix.binary }}"
+
+      # ── 上传 artifact ─────────────────────────────────────────
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xjtu-login-${{ matrix.target }}
+          path: xjtu-login-${{ matrix.target }}.zip
+          if-no-files-found: error
+
+  # ── 收集产物并创建 GitHub Release ─────────────────────────────────
+  create-release:
+    name: Create Release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # ── 从 Cargo.toml 提取版本号 ──────────────────────────────
+      - name: Extract version
+        id: version
+        run: |
+          VERSION=$(grep -Po '^version\s*=\s*"\K[^"]+' Cargo.toml | head -1)
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+
+          if [ "${{ github.event_name }}" = "push" ]; then
+            echo "tag=${{ github.ref_name }}" >> "${GITHUB_OUTPUT}"
+          else
+            echo "tag=v${VERSION}" >> "${GITHUB_OUTPUT}"
+          fi
+
+      # ── 下载全部构建产物 ──────────────────────────────────────
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: xjtu-login-*
+          merge-multiple: true
+
+      # ── 列出产物（便于调试） ──────────────────────────────────
+      - name: List artifacts
+        run: ls -lh artifacts/
+
+      # ── 创建源码包 ────────────────────────────────────────────
+      - name: Create source archives
+        run: |
+          V="${{ steps.version.outputs.version }}"
+          PREFIX="xjtu-iharbour-autologin-src-${V}"
+
+          # .zip
+          zip -r "${PREFIX}.zip" . \
+            -x ".git/*" "target/*" "artifacts/*"
+
+          # .tar.gz
+          tar czf "${PREFIX}.tar.gz" \
+            --exclude=".git" \
+            --exclude="target" \
+            --exclude="artifacts" \
+            .
+
+      # ── 创建 GitHub Release ───────────────────────────────────
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ steps.version.outputs.tag }}
+          tag_name: ${{ steps.version.outputs.tag }}
+          files: |
+            artifacts/*
+            xjtu-iharbour-autologin-src-*.zip
+            xjtu-iharbour-autologin-src-*.tar.gz
+          generate_release_notes: true
+          fail_on_unmatched_files: true
