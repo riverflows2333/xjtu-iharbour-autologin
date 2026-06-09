@@ -149,16 +149,17 @@ jobs:
           V="${{ steps.version.outputs.version }}"
           PREFIX="xjtu-iharbour-autologin-src-${V}"
 
-          # .zip
-          zip -r "${PREFIX}.zip" . \
+          # 先写入 /tmp 避免 tar 读取当前目录时检测到自身写入导致 "file changed as we read it"
+          zip -r "/tmp/${PREFIX}.zip" . \
             -x ".git/*" "target/*" "artifacts/*"
 
-          # .tar.gz
-          tar czf "${PREFIX}.tar.gz" \
+          tar czf "/tmp/${PREFIX}.tar.gz" \
             --exclude=".git" \
             --exclude="target" \
             --exclude="artifacts" \
             .
+
+          mv "/tmp/${PREFIX}.zip" "/tmp/${PREFIX}.tar.gz" .
 
       # ── 创建 GitHub Release ───────────────────────────────────
       - name: Create GitHub Release
