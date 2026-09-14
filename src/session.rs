@@ -46,17 +46,18 @@ pub struct Session {
 pub fn fetch_sessions(token: &str, portal_url: &str) -> Result<SessionListResponse> {
     let url = session_list_url(portal_url);
 
-    let body = match ureq::post(&url)
-        .set("Accept", "application/json, text/plain, */*")
-        .set("Authorization", token)
-        .set("Content-Type", "application/json")
-        .set("Referer", "http://10.184.6.32/wenet/auth")
-        .call()
-    {
-        Ok(resp) => resp.into_string().unwrap_or_default(),
-        Err(ureq::Error::Status(_code, resp)) => resp.into_string().unwrap_or_default(),
-        Err(e) => return Err(anyhow!("请求设备列表失败: {}", e)),
-    };
+    let mut resp = ureq::post(&url)
+        .config()
+        .http_status_as_error(false)
+        .build()
+        .header("Accept", "application/json, text/plain, */*")
+        .header("Authorization", token)
+        .header("Content-Type", "application/json")
+        .header("Referer", "http://10.184.6.32/wenet/auth")
+        .send_empty()
+        .map_err(|e| anyhow!("请求设备列表失败: {}", e))?;
+
+    let body = resp.body_mut().read_to_string().unwrap_or_default();
 
     if body.trim().is_empty() {
         return Err(anyhow!("服务器返回空响应"));
@@ -181,17 +182,18 @@ pub fn logout_device(
 
     let url = session_logout_url(portal_url);
 
-    let body = match ureq::post(&url)
-        .set("Accept", "application/json, text/plain, */*")
-        .set("Authorization", token)
-        .set("Content-Type", "application/json")
-        .set("Referer", "http://10.184.6.32/wenet/auth")
-        .send_string(&encrypted)
-    {
-        Ok(resp) => resp.into_string().unwrap_or_default(),
-        Err(ureq::Error::Status(_code, resp)) => resp.into_string().unwrap_or_default(),
-        Err(e) => return Err(anyhow!("登出请求失败: {}", e)),
-    };
+    let mut resp = ureq::post(&url)
+        .config()
+        .http_status_as_error(false)
+        .build()
+        .header("Accept", "application/json, text/plain, */*")
+        .header("Authorization", token)
+        .header("Content-Type", "application/json")
+        .header("Referer", "http://10.184.6.32/wenet/auth")
+        .send(encrypted.as_str())
+        .map_err(|e| anyhow!("登出请求失败: {}", e))?;
+
+    let body = resp.body_mut().read_to_string().unwrap_or_default();
 
     if body.trim().is_empty() {
         return Ok("(空响应，设备可能已下线)".to_string());

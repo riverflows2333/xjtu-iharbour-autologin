@@ -23,11 +23,13 @@ pub enum PortalDetectResult {
 /// 通过 Portal 重定向探测 WAN 口 IP / MAC / nasip。
 /// 已认证时，请求正常到达目标，返回 2xx。
 pub fn detect_from_portal() -> Result<PortalDetectResult> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(2))
-        .timeout(Duration::from_secs(4))
-        .redirects(0) // 不跟随重定向，直接拿 302 Location
-        .build();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(2)))
+        .timeout_global(Some(Duration::from_secs(4)))
+        .max_redirects(0) // 不跟随重定向，直接拿 302 Location
+        .http_status_as_error(false)
+        .build()
+        .into();
 
     // 使用直连 IP 地址，避免 DNS 解析问题（未认证时 DNS 可能不可用）
     // 校园网网关会透明劫持任何对外 HTTP 请求并返回 302
@@ -38,12 +40,14 @@ pub fn detect_from_portal() -> Result<PortalDetectResult> {
     ];
 
     for url in &probe_urls {
-        match agent.get(url).call() {
+        match agent.get(*url).call() {
             Ok(resp) => {
-                let status = resp.status();
+                let status = resp.status().as_u16();
                 if (300..400).contains(&status) {
                     // 3xx = Portal 劫持重定向，解析 WAN 口信息
-                    if let Some(location) = resp.header("Location") {
+                    if let Some(location) =
+                        resp.headers().get("location").and_then(|v| v.to_str().ok())
+                    {
                         if let Some(info) = parse_portal_redirect(location) {
                             return Ok(info);
                         }
@@ -53,16 +57,8 @@ pub fn detect_from_portal() -> Result<PortalDetectResult> {
                     return Ok(PortalDetectResult::AlreadyOnline);
                 }
             }
-            // 某些 ureq 版本可能将 3xx 作为 Err 返回，兜底处理
-            Err(ureq::Error::Status(status, resp)) if (300..400).contains(&status) => {
-                if let Some(location) = resp.header("Location") {
-                    if let Some(info) = parse_portal_redirect(location) {
-                        return Ok(info);
-                    }
-                }
-            }
             // 超时或其他错误，继续尝试
-            _ => continue,
+            Err(_) => continue,
         }
     }
 

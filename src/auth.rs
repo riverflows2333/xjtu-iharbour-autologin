@@ -70,15 +70,15 @@ pub fn do_auth(cfg: &AuthConfig) -> Result<AuthResult> {
 
     println!("  → 正在连接 {} ...", cfg.portal_url);
 
-    // ureq 将 4xx 视为 Err，但 400 响应中仍含有 token，需要提取 body
-    let body = match ureq::post(&cfg.portal_url)
-        .set("Content-Type", "application/json")
-        .send_string(&encrypted)
-    {
-        Ok(resp) => resp.into_string().unwrap_or_default(),
-        Err(ureq::Error::Status(_code, resp)) => resp.into_string().unwrap_or_default(),
-        Err(e) => return Err(anyhow::anyhow!("网络请求失败: {}", e)),
-    };
+    let mut resp = ureq::post(&cfg.portal_url)
+        .config()
+        .http_status_as_error(false)
+        .build()
+        .header("Content-Type", "application/json")
+        .send(encrypted.as_str())
+        .map_err(|e| anyhow::anyhow!("网络请求失败: {}", e))?;
+
+    let body = resp.body_mut().read_to_string().unwrap_or_default();
 
     if body.trim().is_empty() {
         return Err(anyhow::anyhow!("服务器返回空响应"));
