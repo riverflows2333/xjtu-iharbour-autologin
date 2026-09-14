@@ -51,7 +51,12 @@ pub fn run_monitor(
                         now, user_ip, mac
                     );
                     match do_auth(&effective_cfg) {
-                        Ok(result) => println!("[{}] ✓ 重连成功: {}", now, result.message),
+                        Ok(result) if result.is_success() => {
+                            println!("[{}] ✓ 重连成功: {}", now, result.message);
+                        }
+                        Ok(result) => {
+                            println!("[{}] ✗ 重连失败: {}", now, result.message);
+                        }
                         Err(e) => println!("[{}] ✗ 重连失败: {}", now, e),
                     }
                 } else {
@@ -65,7 +70,12 @@ pub fn run_monitor(
                 if let Some(ref cfg) = auth_cfg {
                     println!("[{}] → 尝试重新认证...", now);
                     match do_auth(cfg) {
-                        Ok(result) => println!("[{}] ✓ 重连成功: {}", now, result.message),
+                        Ok(result) if result.is_success() => {
+                            println!("[{}] ✓ 重连成功: {}", now, result.message);
+                        }
+                        Ok(result) => {
+                            println!("[{}] ✗ 重连失败: {}", now, result.message);
+                        }
                         Err(e) => println!("[{}] ✗ 重连失败: {}", now, e),
                     }
                 } else {

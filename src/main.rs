@@ -260,10 +260,11 @@ fn main() -> Result<()> {
                     // 设备数量超限，进入交互式踢设备流程
                     eprintln!("✗ {}", result.message);
                     handle_session_limit(&result.token, &cfg)?;
-                } else if result.status_code == 200 {
+                } else if result.is_success() {
                     println!("✓ 认证成功");
                 } else {
-                    println!("✓ {}", result.message);
+                    eprintln!("✗ 认证失败: {}", result.message);
+                    std::process::exit(1);
                 }
             }
         }
@@ -629,10 +630,11 @@ fn handle_session_limit(token: &str, cfg: &AuthConfig) -> Result<()> {
     println!("\n  → 正在重新认证...");
     match auth::do_auth(cfg) {
         Ok(result) => {
-            if result.status_code == 200 {
+            if result.is_success() {
                 println!("  ✓ 认证成功");
             } else {
-                println!("  ✓ {}", result.message);
+                eprintln!("  ✗ 重新认证失败: {}", result.message);
+                std::process::exit(1);
             }
         }
         Err(e) => {

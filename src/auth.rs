@@ -26,6 +26,11 @@ pub struct AuthResult {
 }
 
 impl AuthResult {
+    /// 是否认证成功（状态码为 200）
+    pub fn is_success(&self) -> bool {
+        self.status_code == 200
+    }
+
     /// 是否因设备数量超限而失败（服务器返回 "already have N sessions"）
     pub fn is_session_limit(&self) -> bool {
         self.status_code != 200 && self.message.contains("already have")
@@ -89,7 +94,13 @@ pub fn do_auth(cfg: &AuthConfig) -> Result<AuthResult> {
         .ok_or_else(|| anyhow::anyhow!("响应中未包含 token (原文: {})", decrypted))?;
 
     let message = match parsed.error_description {
-        Some(desc) => desc,
+        Some(desc) => {
+            if desc.eq_ignore_ascii_case("authentication rejected") {
+                "认证被拒绝（可能是账号或密码错误）".to_string()
+            } else {
+                desc
+            }
+        }
         None => match parsed.status_code {
             200 => "认证成功".to_string(),
             _ => format!("状态码: {}", parsed.status_code),
